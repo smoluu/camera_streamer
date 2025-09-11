@@ -2,6 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:backgroundTint="#CCCCCC"
     android:orientation="vertical"
     android:padding="16dp">
 
@@ -40,21 +41,21 @@
         android:layout_marginBottom="8dp" />
 
     <TextView
-        android:id="@+id/quality_text"
+        android:id="@+id/bitrate_text"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="8dp"
-        android:text="Quality: 70"
+        android:text="Bitrate: 1000 KBit/s"
         android:textSize="16sp" />
 
     <SeekBar
-        android:id="@+id/quality_slider"
+        android:id="@+id/bitrate_slider"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="8dp"
-        android:max="100"
-        android:min="1"
-        android:progress="70" />
+        android:max="10000"
+        android:min="200"
+        android:progress="1000" />
 
     <TextView
         android:id="@+id/fps_text"
@@ -90,22 +91,24 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="54dp"
-        android:layout_marginBottom="0dp"
+        android:layout_marginBottom="2dp"
         android:orientation="horizontal">
 
         <Button
             android:id="@+id/start_button"
+            style="@style/Widget.AppCompat.Button"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:layout_marginTop="0dp"
-            android:layout_marginBottom="8dp"
 
+            android:layout_marginBottom="8dp"
             android:text="Start Streaming" />
 
         <Button
             android:id="@+id/stop_button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:backgroundTint="#CCCCCC"
             android:text="Stop Streaming" />
     </LinearLayout>
 
