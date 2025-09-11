@@ -196,6 +196,10 @@ public class MainActivity extends AppCompatActivity {
         bandwidthHandler.post(bandwidthUpdater);
 
         startButton.setOnClickListener(v -> {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA, Manifest.permission.INTERNET}, 100);
+            }
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA_PERMISSION);
             } else {
@@ -376,6 +380,8 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("PREVIEW_WIDTH", width);
         intent.putExtra("PREVIEW_HEIGHT", height);
         intent.putExtra("FRAME_DELAY_MS", frameDelayMs);
+        intent.putExtra("UDP_PORT", 5000);
+
         startForegroundService(intent);
         isStreaming = true;
         Toast.makeText(this, "Streaming started", Toast.LENGTH_SHORT).show();
@@ -407,6 +413,7 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("PREVIEW_WIDTH", width);
         intent.putExtra("PREVIEW_HEIGHT", height);
         intent.putExtra("FRAME_DELAY_MS", frameDelayMs);
+        intent.putExtra("UDP_PORT", 5000);
         startService(intent);
         Toast.makeText(this, "Stream settings updated", Toast.LENGTH_SHORT).show();
     }

@@ -46,7 +46,6 @@ dependencies {
     // optional extra sources
     implementation("com.github.pedroSG94.RootEncoder:library:2.6.4")
     implementation("androidx.core:core:1.12.0")
-    implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation(libs.appcompat)
     implementation(libs.material)
     implementation(libs.core.ktx)
