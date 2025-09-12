@@ -31,6 +31,19 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="8dp"
+        android:text="Stream type:"
+        android:textSize="16sp" />
+    <Spinner
+        android:id="@+id/streamtype_spinner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp" />
+
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
         android:text="Resolution:"
         android:textSize="16sp" />
 
@@ -53,7 +66,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="8dp"
-        android:max="10000"
+        android:max="500000"
         android:min="200"
         android:progress="1000" />
 

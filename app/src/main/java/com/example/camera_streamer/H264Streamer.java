@@ -1,7 +1,5 @@
 package com.example.camera_streamer;
 
-import android.content.Intent;
-import android.graphics.Camera;
 import android.media.MediaFormat;
 import android.util.Base64;
 import android.util.Log;
@@ -12,7 +10,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,7 +39,7 @@ public class H264Streamer {
     private int sequenceNumber = 0;
     private int ssrc = new Random().nextInt();
     private int rtpTimestamp = 0; // 32-bit RTP timestamp
-    private int fps = 30;
+    private int fps;
     private int timestampInc = 90000 / Math.max(1, fps);
 
     // SPS/PPS (as Annex-B: 0x00 00 00 01 + data)
@@ -340,6 +337,12 @@ public class H264Streamer {
             out.write(len & 0xFF);
             out.write(rtpPacket);
             out.flush();
+            try {
+                Class.forName("com.example.camera_streamer.MainActivity")
+                        .getMethod("updateBandwidth", long.class)
+                        .invoke(null, (long) len);
+            } catch (Exception ignored) {}
+
         }
     }
 

@@ -5,16 +5,32 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.ColorSpace;
+import android.graphics.ImageFormat;
+import android.graphics.Paint;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.*;
+import android.media.Image;
+import android.media.ImageReader;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.net.wifi.WifiManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -30,30 +46,39 @@ import androidx.annotation.RequiresPermission;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 public class CameraStreamService extends Service {
     private static final String TAG = "CameraStreamService";
     private static final String CHANNEL_ID = "CameraStreamChannel";
-    private static final int RTSP_PORT = 8554; // chosen port
+    private static final int RTSP_PORT = 8554;
+    private static final int MJPEG_PORT = 8080;
     private static final int NOTIF_ID = 1;
-
     private CameraDevice cameraDevice;
     private CameraCaptureSession captureSession;
     private MediaCodec encoder;
     private Surface encoderSurface;
+    private ImageReader imageReader; // Added for MJPEG
     private HandlerThread cameraThread;
     private Handler cameraHandler;
     private boolean encoderRunning = false;
 
     private String cameraId = "0";
-    private int width = 640;
-    private int height = 480;
-    private int fps = 25;
-    private int bitrate = 800_000;
-
-    private H264Streamer streamer;
+    private String streamType = "RTSP";
+    private int width;
+    private int height;
+    private int fps;
+    private int bitrate;
+    private int jpegQuality = 50;
+    private int lastFrameSize =  1000;
+    private H264Streamer rtspStreamer;
+    private MJPEGStreamer mjpegStreamer;
+    private boolean debugInfo = false;
+    private long lastTimestamp;
+    private static final long TIMESTAMP_UPDATE_INTERVAL_MS = 100;
 
     @Override
     public void onCreate() {
@@ -64,10 +89,12 @@ public class CameraStreamService extends Service {
         cameraThread.start();
         cameraHandler = new Handler(cameraThread.getLooper());
         String localIp = getLocalIp();
-        streamer = new H264Streamer(RTSP_PORT, localIp);
+        rtspStreamer = new H264Streamer(RTSP_PORT, localIp);
+        mjpegStreamer = new MJPEGStreamer(MJPEG_PORT);
     }
+
     private void notifyServerState(boolean running) {
-        Intent intent = new Intent("SERVER_STATE_CHANGED"); // custom action
+        Intent intent = new Intent("SERVER_STATE_CHANGED");
         intent.putExtra("running", running);
         sendBroadcast(intent);
     }
@@ -82,9 +109,11 @@ public class CameraStreamService extends Service {
             cameraId = intent.getStringExtra("CAMERA_ID");
             width = intent.getIntExtra("PREVIEW_WIDTH", width);
             height = intent.getIntExtra("PREVIEW_HEIGHT", height);
+            streamType = intent.getStringExtra("STREAM_TYPE");
             fps = intent.getIntExtra("FPS", fps);
             bitrate = intent.getIntExtra("BITRATE", bitrate);
-            startForeground(NOTIF_ID, buildNotification("Streaming RTSP on port " + RTSP_PORT));
+            String port = streamType.equals("MJPEG") ? String.valueOf(MJPEG_PORT) : String.valueOf(RTSP_PORT);
+            startForeground(NOTIF_ID, buildNotification("Streaming " + streamType + " on port " + port));
             startCameraAndEncoder();
             notifyServerState(true);
         } else if ("STOP_STREAM".equals(action)) {
@@ -93,10 +122,10 @@ public class CameraStreamService extends Service {
             stopSelf();
             notifyServerState(false);
         } else if ("UPDATE_STREAM".equals(action)) {
-            // simple restart with new params
             cameraId = intent.getStringExtra("CAMERA_ID");
             width = intent.getIntExtra("PREVIEW_WIDTH", width);
             height = intent.getIntExtra("PREVIEW_HEIGHT", height);
+            streamType = intent.getStringExtra("STREAM_TYPE");
             fps = intent.getIntExtra("FPS", fps);
             bitrate = intent.getIntExtra("BITRATE", bitrate);
             restartStreaming();
@@ -130,9 +159,10 @@ public class CameraStreamService extends Service {
 
     private void restartStreaming() {
         stopEverything();
-        startCameraAndEncoder();
         String localIp = getLocalIp();
-        streamer = new H264Streamer(RTSP_PORT, localIp);
+        rtspStreamer = new H264Streamer(RTSP_PORT, localIp);
+        mjpegStreamer = new MJPEGStreamer(MJPEG_PORT);
+        startCameraAndEncoder();
     }
 
     private void stopEverything() {
@@ -155,76 +185,180 @@ public class CameraStreamService extends Service {
             try { encoderSurface.release(); } catch (Exception ignored) {}
             encoderSurface = null;
         }
-        streamer.stop();
-            // we recreate streamer in onCreate only; or you can recreate if needed
+        if (imageReader != null) {
+            imageReader.close();
+            imageReader = null;
+        }
+        if (rtspStreamer != null) rtspStreamer.stop();
+        if (mjpegStreamer != null) mjpegStreamer.stop();
     }
 
     private void setupEncoder() throws Exception {
-        MediaFormat format = MediaFormat.createVideoFormat("video/avc", width, height);
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-
-        encoder = MediaCodec.createEncoderByType("video/avc");
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        encoderSurface = encoder.createInputSurface();
-        encoder.setCallback(new MediaCodec.Callback() {
-            @Override
-            public void onInputBufferAvailable(@NonNull MediaCodec codec, int index) {
-                // not used with surface input
+        if (streamType.equals("MJPEG")) {
+            // Software MJPEG: Configure streamer and ImageReader
+            if (mjpegStreamer != null) {
+                mjpegStreamer.setFormat(width, height, fps);
             }
+            // Set up ImageReader for camera frames
+            imageReader = ImageReader.newInstance(width, height, ImageFormat.JPEG, 2);
+            imageReader.setOnImageAvailableListener(reader -> {
+                Image image = reader.acquireLatestImage();
+                if (image != null) {
+                    sendMJPEGFrame(image);
+                    image.close();
+                }
+            }, cameraHandler);
+            // No MediaCodec for MJPEG
+            encoder = null;
+            encoderSurface = null;
+            encoderRunning = false;
+            Log.d(TAG, "MJPEG setup: Using software encoding for " + width + "x" + height + "@" + fps + "fps");
+        } else {
+            // H.264 setup
+            MediaFormat format = MediaFormat.createVideoFormat("video/avc", width, height);
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+            format.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel1);
+            format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
 
-            @Override
-            public void onOutputBufferAvailable(@NonNull MediaCodec codec, int index, @NonNull MediaCodec.BufferInfo info) {
-                if (!encoderRunning) {
-                    try { codec.releaseOutputBuffer(index, false); } catch (Exception ignored) {}
-                    return;
-                }
-                if (info.size <= 0) {
-                    try { codec.releaseOutputBuffer(index, false); } catch (Exception ignored) {}
-                    return;
-                }
-                ByteBuffer outBuf = codec.getOutputBuffer(index);
-                if (outBuf == null) {
-                    try { codec.releaseOutputBuffer(index, false); } catch (Exception ignored) {}
-                    return;
-                }
-                byte[] data = new byte[info.size];
-                outBuf.get(data);
-                outBuf.clear();
-                boolean isKey = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
-                // forward Annex-B formatted data to streamer
-                try {
-                    streamer.sendAnnexBFrame(data, isKey);
-                } catch (Exception e) {
-                    Log.e(TAG, "streamer send error", e);
+            encoder = MediaCodec.createEncoderByType("video/avc");
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            encoderSurface = encoder.createInputSurface();
+            encoder.setCallback(new MediaCodec.Callback() {
+                @Override
+                public void onInputBufferAvailable(@NonNull MediaCodec codec, int index) {
+                    // Not used with surface input
                 }
 
-                // update UI counters if you want (MainActivity static helpers)
-                try { Class.forName("com.example.camera_streamer.MainActivity")
-                        .getMethod("updateBandwidth", long.class)
-                        .invoke(null, (long) data.length); } catch (Exception ignored) {}
-                try { Class.forName("com.example.camera_streamer.MainActivity")
-                        .getMethod("updateFrameCount")
-                        .invoke(null); } catch (Exception ignored) {}
+                @Override
+                public void onOutputBufferAvailable(@NonNull MediaCodec codec, int index, @NonNull MediaCodec.BufferInfo info) {
+                    if (!encoderRunning) {
+                        try {
+                            codec.releaseOutputBuffer(index, false);
+                        } catch (Exception ignored) {}
+                        return;
+                    }
+                    if (info.size <= 0) {
+                        try {
+                            codec.releaseOutputBuffer(index, false);
+                        } catch (Exception ignored) {}
+                        return;
+                    }
+                    ByteBuffer outBuf = codec.getOutputBuffer(index);
+                    if (outBuf == null) {
+                        try {
+                            codec.releaseOutputBuffer(index, false);
+                        } catch (Exception ignored) {}
+                        return;
+                    }
+                    byte[] data = new byte[info.size];
+                    outBuf.get(data);
+                    outBuf.clear();
+                    boolean isKey = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                    try {
+                        rtspStreamer.sendAnnexBFrame(data, isKey);
 
-                try { codec.releaseOutputBuffer(index, false); } catch (Exception ignored) {}
-            }
+                        try {
+                            Class.forName("com.example.camera_streamer.MainActivity")
+                                    .getMethod("updateFrameCount")
+                                    .invoke(null);
+                        } catch (Exception ignored) {}
 
-            @Override
-            public void onError(@NonNull MediaCodec codec, @NonNull MediaCodec.CodecException e) {
-                Log.e(TAG, "Encoder error", e);
-            }
+                    } catch (Exception e) {
+                        Log.e(TAG, "RTSP streamer send error", e);
+                    }
 
-            @Override
-            public void onOutputFormatChanged(@NonNull MediaCodec codec, @NonNull MediaFormat format) {
-                // propagate format so streamer can extract SPS/PPS and build SDP
-                if (streamer != null) streamer.setFormat(format, width, height);
+
+                    try {
+                        codec.releaseOutputBuffer(index, false);
+                    } catch (Exception ignored) {}
+                }
+
+                @Override
+                public void onError(@NonNull MediaCodec codec, @NonNull MediaCodec.CodecException e) {
+                    Log.e(TAG, "Encoder error", e);
+                }
+
+                @Override
+                public void onOutputFormatChanged(@NonNull MediaCodec codec, @NonNull MediaFormat format) {
+                    if (rtspStreamer != null) {
+                        rtspStreamer.setFormat(format, width, height);
+                    }
+                }
+            }, cameraHandler);
+            encoder.start();
+            encoderRunning = true;
+            Log.d(TAG, "H.264 encoder started for " + width + "x" + height + "@" + fps + "fps");
+        }
+    }
+    public void sendMJPEGFrame(Image image) {
+        if (!streamType.equals("MJPEG") || mjpegStreamer == null) {
+            return;
+        }
+        try {
+            // Get raw JPEG data
+            ByteBuffer buffer = image.getPlanes()[0].getBuffer();
+            byte[] jpegData = new byte[buffer.remaining()];
+            buffer.get(jpegData);
+            // Calculate dynamic JPEG quality
+            int quality = calculateJpegQuality(lastFrameSize, bitrate, fps);
+            // decode to bitmap and compress to JPEG with quality
+            if (quality < 100 || debugInfo) {
+                Bitmap bitmap = BitmapFactory.decodeByteArray(jpegData, 0, jpegData.length);
+                Bitmap mutableBitmap = bitmap.copy(Bitmap.Config.RGB_565, true);
+                bitmap.recycle();
+                // Recompress with dynamic quality
+                ByteArrayOutputStream stream = new ByteArrayOutputStream();
+                mutableBitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream);
+                jpegData = stream.toByteArray();
+
+                if (debugInfo) {
+                    DebugInfo info = getDebugInfo();
+                    // Get date
+                    LocalDateTime now = LocalDateTime.now();
+                    DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
+                    String currentDate = now.format(formatter);
+
+                    // Draw debug info
+                    Paint paint = new Paint();
+                    Canvas canvas = new Canvas(mutableBitmap);
+                    paint.setColor(Color.WHITE);
+                    paint.setTextSize(40);
+                    paint.setAntiAlias(true);
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawText(String.format("Date: %s", currentDate), 10, 50, paint);
+
+                    canvas.drawText(String.format("Battery: %.1f%%", info.batteryPct) + (info.isCharging ? " (Charging)" : ""), 10, 100, paint);
+
+                }
             }
-        }, cameraHandler);
-        encoder.start();
-        encoderRunning = true;
+            lastFrameSize = jpegData.length;
+            // Send frame
+            mjpegStreamer.sendFrame(jpegData);
+
+        } catch (Exception e) {
+            Log.e(TAG, "MJPEG frame send error", e);
+        }
+    }
+
+    private int calculateJpegQuality(int lastFrameSize, int bitrate, int fps) {
+        int targetFrameSize = bitrate / 8 / fps * 1000;
+
+        if (lastFrameSize > 0) {
+            double ratio = (double) targetFrameSize / lastFrameSize;
+            jpegQuality = (int) Math.round(jpegQuality * ratio);
+            jpegQuality = Math.max(1, Math.min(100, jpegQuality));
+
+            Log.d(TAG,
+                    "Target=" + targetFrameSize +
+                            "B, Last=" + lastFrameSize +
+                            "B, Ratio=" + String.format("%.2f", ratio) +
+                            ", NewQ=" + jpegQuality);
+        }
+
+        return jpegQuality;
     }
 
     private final CameraDevice.StateCallback cameraCallback = new CameraDevice.StateCallback() {
@@ -250,14 +384,15 @@ public class CameraStreamService extends Service {
     private void createCaptureSession() {
         try {
             SurfaceTexture dummy = new SurfaceTexture(10);
-            Surface preview = new Surface(dummy); // not displayed
-            cameraDevice.createCaptureSession(Arrays.asList(encoderSurface), new CameraCaptureSession.StateCallback() {
+            Surface preview = new Surface(dummy); // Not displayed
+            Surface outputSurface = streamType.equals("MJPEG") ? imageReader.getSurface() : encoderSurface;
+            cameraDevice.createCaptureSession(Arrays.asList(outputSurface, preview), new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(@NonNull CameraCaptureSession session) {
                     captureSession = session;
                     try {
                         CaptureRequest.Builder builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
-                        builder.addTarget(encoderSurface);
+                        builder.addTarget(outputSurface);
                         builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps, fps));
                         session.setRepeatingRequest(builder.build(), null, cameraHandler);
                     } catch (CameraAccessException e) {
@@ -267,7 +402,7 @@ public class CameraStreamService extends Service {
 
                 @Override
                 public void onConfigureFailed(@NonNull CameraCaptureSession session) {
-                    Log.e(TAG, "capture session configure failed");
+                    Log.e(TAG, "Capture session configure failed");
                 }
             }, cameraHandler);
         } catch (CameraAccessException e) {
@@ -309,10 +444,34 @@ public class CameraStreamService extends Service {
             cameraThread.quitSafely();
             cameraThread = null;
         }
-        if (streamer != null) streamer.stop();
         super.onDestroy();
     }
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
+
+    private class DebugInfo {
+        int time;
+        float batteryPct;
+        boolean isCharging;
+    }
+
+
+    private DebugInfo getDebugInfo() {
+        DebugInfo info = new DebugInfo();
+
+        IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        Intent batteryStatus = registerReceiver(null, ifilter); // Service has context
+
+
+        info.time = (int) (System.currentTimeMillis() / 1000);
+        // Battery Percent (0-100)
+        int level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        info.batteryPct = level * 100f / scale;
+        // Charging status
+        int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        info.isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
+        return info;
+    }
 }

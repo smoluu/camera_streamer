@@ -51,6 +51,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView fpsText;
     public Button startButton;
     private Button stopButton;
+    private Spinner streamTypeSpinner;
     private TextView bandwidthText;
     private TextView urlText;
     private BandwidthGraphView bandwidthGraphView;
@@ -85,6 +86,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         cameraSpinner = findViewById(R.id.camera_spinner);
+        streamTypeSpinner = findViewById(R.id.streamtype_spinner);
         bitrateText = findViewById(R.id.bitrate_text);
         bitrateSlider = findViewById(R.id.bitrate_slider);
         resolutionSpinner = findViewById(R.id.resolution_spinner);
@@ -100,6 +102,25 @@ public class MainActivity extends AppCompatActivity {
         cameraNames = new ArrayList<>();
         cameraResolutions = new HashMap<>();
         populateCameraList();
+
+        // populate streamType spinner
+        ArrayList<String> streamTypes = new ArrayList<>();
+        streamTypes.add("RTSP");
+        streamTypes.add("MJPEG");
+        ArrayAdapter<String> streamTypeAdapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_item,
+                streamTypes
+        );
+        streamTypeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        streamTypeSpinner.setAdapter(streamTypeAdapter);
+        streamTypeSpinner.setSelection(0);
+        streamTypeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (isStreaming) updateStreamSettings();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         ArrayAdapter<String> cameraAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, cameraNames);
         cameraAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -248,6 +269,8 @@ public class MainActivity extends AppCompatActivity {
 
         String cameraId = cameraIds.get(pos);
         String res = resolutionSpinner.getSelectedItem() != null ? resolutionSpinner.getSelectedItem().toString() : "640x480";
+        String streamType = streamTypeSpinner.getSelectedItem() != null ? streamTypeSpinner.getSelectedItem().toString() : "RTSP";
+
         String[] parts = res.split("x");
         int width = Integer.parseInt(parts[0]);
         int height = Integer.parseInt(parts[1]);
@@ -261,6 +284,7 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(this, CameraStreamService.class);
         intent.setAction("START_STREAM");
         intent.putExtra("CAMERA_ID", cameraId);
+        intent.putExtra("STREAM_TYPE", streamType);
         intent.putExtra("BITRATE", bitrate);
         intent.putExtra("PREVIEW_WIDTH", width);
         intent.putExtra("PREVIEW_HEIGHT", height);
@@ -278,6 +302,7 @@ public class MainActivity extends AppCompatActivity {
 
         String cameraId = cameraIds.get(pos);
         String res = resolutionSpinner.getSelectedItem() != null ? resolutionSpinner.getSelectedItem().toString() : "640x480";
+        String streamType = streamTypeSpinner.getSelectedItem() != null ? streamTypeSpinner.getSelectedItem().toString() : "RTSP";
         String[] parts = res.split("x");
         int width = Integer.parseInt(parts[0]);
         int height = Integer.parseInt(parts[1]);
@@ -288,6 +313,7 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(this, CameraStreamService.class);
         intent.setAction("UPDATE_STREAM");
         intent.putExtra("CAMERA_ID", cameraId);
+        intent.putExtra("STREAM_TYPE", streamType);
         intent.putExtra("BITRATE", bitrate);
         intent.putExtra("PREVIEW_WIDTH", width);
         intent.putExtra("PREVIEW_HEIGHT", height);
