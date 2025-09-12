@@ -66,7 +66,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="8dp"
-        android:max="500000"
+        android:max="50000"
         android:min="200"
         android:progress="1000" />
 

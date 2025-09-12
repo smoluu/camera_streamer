@@ -13,6 +13,8 @@ import android.graphics.Rect;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -167,7 +169,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         String ipAddress = getIpAddress();
-        urlText.setText("RTSP URL: rtsp://" + ipAddress + ":5000/stream");
+        urlText.setText("RTSP URL: rtsp/rtp://" + ipAddress + ":8554");
 
         bandwidthHandler = new Handler(Looper.getMainLooper());
         bandwidthUpdater = new Runnable() {
@@ -210,6 +212,26 @@ public class MainActivity extends AppCompatActivity {
     private void populateCameraList() {
         CameraManager manager = (CameraManager) getSystemService(CAMERA_SERVICE);
         try {
+            // Get supported H.264 encoder capabilities
+            MediaCodecInfo.CodecCapabilities codecCaps = null;
+            MediaCodecInfo[] codecInfos = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+            for (MediaCodecInfo codecInfo : codecInfos) {
+                if (!codecInfo.isEncoder()) continue;
+                for (String type : codecInfo.getSupportedTypes()) {
+                    if (type.equalsIgnoreCase("video/avc")) {
+                        codecCaps = codecInfo.getCapabilitiesForType(type);
+                        break;
+                    }
+                }
+                if (codecCaps != null) break;
+            }
+
+            // Get supported video sizes for AVC
+            MediaCodecInfo.VideoCapabilities videoCaps = null;
+            if (codecCaps != null) {
+                videoCaps = codecCaps.getVideoCapabilities();
+            }
+
             String[] ids = manager.getCameraIdList();
             List<String> sortedIds = new ArrayList<>(Arrays.asList(ids));
             Collections.sort(sortedIds, (a, b) -> {
@@ -223,16 +245,33 @@ public class MainActivity extends AppCompatActivity {
                 Integer facing = c.get(CameraCharacteristics.LENS_FACING);
                 Size[] sizes = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                         .getOutputSizes(MediaCodec.class);
+
                 List<Size> res = new ArrayList<>();
-                if (sizes != null) res.addAll(Arrays.asList(sizes));
-                else res.add(new Size(640, 480));
-                Collections.sort(res, (a, b) -> Integer.compare(a.getWidth()*a.getHeight(), b.getWidth()*b.getHeight()));
+                if (sizes != null) {
+                    for (Size s : sizes) {
+                        if (videoCaps != null && videoCaps.isSizeSupported(s.getWidth(), s.getHeight())) {
+                            res.add(s);
+                        }
+                    }
+                }
+                if (res.isEmpty()) {
+                    res.add(new Size(640, 480)); // fallback
+                }
+
+                // Sort by area
+                Collections.sort(res, (a, b) -> Integer.compare(
+                        a.getWidth() * a.getHeight(),
+                        b.getWidth() * b.getHeight()
+                ));
+
                 cameraResolutions.put(id, res);
 
                 String name = "Camera " + id;
                 if (facing != null) {
-                    if (facing == CameraCharacteristics.LENS_FACING_BACK) name = "Back Camera (ID: " + id + ")";
-                    if (facing == CameraCharacteristics.LENS_FACING_FRONT) name = "Front Camera (ID: " + id + ")";
+                    if (facing == CameraCharacteristics.LENS_FACING_BACK)
+                        name = "Back Camera (ID: " + id + ")";
+                    if (facing == CameraCharacteristics.LENS_FACING_FRONT)
+                        name = "Front Camera (ID: " + id + ")";
                 }
                 cameraIds.add(id);
                 cameraNames.add(name);
@@ -279,6 +318,8 @@ public class MainActivity extends AppCompatActivity {
 
         int fps = fpsSlider.getProgress() + 1;
         int bitrate = bitrateSlider.getProgress();
+        Log.d(TAG, bitrate + " " + fps + " " + width + " " + height);
+
 
 
         Intent intent = new Intent(this, CameraStreamService.class);
@@ -306,6 +347,8 @@ public class MainActivity extends AppCompatActivity {
         String[] parts = res.split("x");
         int width = Integer.parseInt(parts[0]);
         int height = Integer.parseInt(parts[1]);
+
+
 
         int fps = fpsSlider.getProgress() + 1;
         int bitrate = bitrateSlider.getProgress();
