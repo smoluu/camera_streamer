@@ -66,6 +66,7 @@ public class MainActivity extends AppCompatActivity {
     private static long totalFrameCount = 0;
     private static long lastUpdateTime = 0;
     private boolean isStreaming = false;
+    private String streamType;
 
     // Called by CameraStreamService to update bandwidth
     public static void updateBandwidth(long frameSizeBytes) {
@@ -120,6 +121,7 @@ public class MainActivity extends AppCompatActivity {
         streamTypeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (isStreaming) updateStreamSettings();
+                streamType = streamTypes.get(position);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
@@ -169,7 +171,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         String ipAddress = getIpAddress();
-        urlText.setText("RTSP URL: rtsp/rtp://" + ipAddress + ":8554");
+        urlText.setText("Stream URL: " + ipAddress);
 
         bandwidthHandler = new Handler(Looper.getMainLooper());
         bandwidthUpdater = new Runnable() {

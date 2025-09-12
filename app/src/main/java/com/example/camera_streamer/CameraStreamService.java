@@ -76,9 +76,10 @@ public class CameraStreamService extends Service {
     private int lastFrameSize =  1000;
     private H264Streamer rtspStreamer;
     private MJPEGStreamer mjpegStreamer;
-    private boolean debugInfo = false;
     private long lastTimestamp;
-    private static final long TIMESTAMP_UPDATE_INTERVAL_MS = 100;
+    public boolean debug = true;
+    private long lastDebugUpdateTime;
+    private DebugInfo debugInfo;
 
     @Override
     public void onCreate() {
@@ -91,6 +92,8 @@ public class CameraStreamService extends Service {
         String localIp = getLocalIp();
         rtspStreamer = new H264Streamer(RTSP_PORT, localIp);
         mjpegStreamer = new MJPEGStreamer(MJPEG_PORT);
+        debugInfo = new DebugInfo();
+
     }
 
     private void notifyServerState(boolean running) {
@@ -168,29 +171,34 @@ public class CameraStreamService extends Service {
     private void stopEverything() {
         encoderRunning = false;
         if (captureSession != null) {
-            try { captureSession.stopRepeating(); } catch (Exception ignored) {}
             captureSession.close();
             captureSession = null;
         }
         if (cameraDevice != null) {
-            try { cameraDevice.close(); } catch (Exception ignored) {}
+            cameraDevice.close();
             cameraDevice = null;
         }
         if (encoder != null) {
-            try { encoder.stop(); } catch (Exception ignored) {}
-            try { encoder.release(); } catch (Exception ignored) {}
+            encoder.stop();
+            encoder.release();
             encoder = null;
         }
         if (encoderSurface != null) {
-            try { encoderSurface.release(); } catch (Exception ignored) {}
+            encoderSurface.release();
             encoderSurface = null;
         }
         if (imageReader != null) {
             imageReader.close();
             imageReader = null;
         }
-        if (rtspStreamer != null) rtspStreamer.stop();
-        if (mjpegStreamer != null) mjpegStreamer.stop();
+        if (rtspStreamer != null) {
+            rtspStreamer.stop();
+            rtspStreamer = null;
+        }
+        if (mjpegStreamer != null) {
+            mjpegStreamer.stop();
+            mjpegStreamer = null;
+        }
     }
 
     private void setupEncoder() throws Exception {
@@ -217,8 +225,8 @@ public class CameraStreamService extends Service {
             // H.264 setup
             MediaFormat format = MediaFormat.createVideoFormat("video/avc", width, height);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            //format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileMain);
-            //format.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel2);
+            format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
+            format.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel42);
             format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
             format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3);
@@ -305,34 +313,36 @@ public class CameraStreamService extends Service {
             // Calculate dynamic JPEG quality
             int quality = calculateJpegQuality(lastFrameSize, bitrate, fps);
             // decode to bitmap and compress to JPEG with quality
-            if (quality < 100 || debugInfo) {
+            if (quality < 100 || debug) {
                 Bitmap bitmap = BitmapFactory.decodeByteArray(jpegData, 0, jpegData.length);
                 Bitmap mutableBitmap = bitmap.copy(Bitmap.Config.RGB_565, true);
                 bitmap.recycle();
-                // Recompress with dynamic quality
-                ByteArrayOutputStream stream = new ByteArrayOutputStream();
-                mutableBitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream);
-                jpegData = stream.toByteArray();
 
-                if (debugInfo) {
-                    DebugInfo info = getDebugInfo();
-                    // Get date
-                    LocalDateTime now = LocalDateTime.now();
-                    DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
-                    String currentDate = now.format(formatter);
+                if (debug) {
+                    long currentTime = System.currentTimeMillis();
+                    // update debug information every second
+                    if (currentTime - lastDebugUpdateTime >= 1000) {
+                        debugInfo.updateDebugInfo();
+                        lastDebugUpdateTime = currentTime;
+                    }
 
                     // Draw debug info
                     Paint paint = new Paint();
                     Canvas canvas = new Canvas(mutableBitmap);
                     paint.setColor(Color.WHITE);
-                    paint.setTextSize(40);
+                    paint.setTextSize(20);
                     paint.setAntiAlias(true);
                     paint.setStyle(Paint.Style.FILL);
-                    canvas.drawText(String.format("Date: %s", currentDate), 10, 50, paint);
-
-                    canvas.drawText(String.format("Battery: %.1f%%", info.batteryPct) + (info.isCharging ? " (Charging)" : ""), 10, 100, paint);
+                    canvas.drawText(debugInfo.date, 10, 25, paint);
+                    canvas.drawText(String.format("Battery: %.1f%% %s", debugInfo.batteryPct, debugInfo.isCharging ? "(Charging)" : ""),10,50,paint);
 
                 }
+                // Recompress with dynamic quality
+                ByteArrayOutputStream stream = new ByteArrayOutputStream();
+                mutableBitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream);
+                jpegData = stream.toByteArray();
+                mutableBitmap.recycle();
+                stream.close();
             }
             lastFrameSize = jpegData.length;
             // Send frame
@@ -348,10 +358,12 @@ public class CameraStreamService extends Service {
 
         if (lastFrameSize > 0) {
             double ratio = (double) targetFrameSize / lastFrameSize;
-            jpegQuality = (int) Math.round(jpegQuality * ratio);
-            jpegQuality = Math.max(1, Math.min(100, jpegQuality));
+            double smoothedRatio = 0.5 * ratio + 0.5;
+            jpegQuality = (int) Math.round(jpegQuality * smoothedRatio);
+            // Clamp to reasonable range because compression is CPU heavy
+            jpegQuality = Math.max(10, Math.min(100, jpegQuality));
 
-            Log.d(TAG,
+            Log.d("JPEG_QUALITY",
                     "Target=" + targetFrameSize +
                             "B, Last=" + lastFrameSize +
                             "B, Ratio=" + String.format("%.2f", ratio) +
@@ -452,26 +464,31 @@ public class CameraStreamService extends Service {
 
     private class DebugInfo {
         int time;
+        String date;
         float batteryPct;
         boolean isCharging;
+
+        private DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
+        private IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        private Intent batteryStatus = registerReceiver(null, ifilter); // Service has context
+
+
+        private void updateDebugInfo() {
+
+            // Time & Date
+            this.time = (int) (System.currentTimeMillis() / 1000);
+            LocalDateTime now = LocalDateTime.now();
+            this.date = now.format(formatter);
+            // Battery Percent (0-100)
+            int level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            this.batteryPct = level * 100f / scale;
+            // Charging status
+            int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            this.isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
+        }
     }
 
 
-    private DebugInfo getDebugInfo() {
-        DebugInfo info = new DebugInfo();
 
-        IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        Intent batteryStatus = registerReceiver(null, ifilter); // Service has context
-
-
-        info.time = (int) (System.currentTimeMillis() / 1000);
-        // Battery Percent (0-100)
-        int level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-        int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
-        info.batteryPct = level * 100f / scale;
-        // Charging status
-        int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-        info.isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
-        return info;
-    }
 }
