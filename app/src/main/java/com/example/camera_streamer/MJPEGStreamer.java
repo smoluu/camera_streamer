@@ -77,7 +77,7 @@ public class MJPEGStreamer {
 
     /**
      * Send a camera frame to the connected client.
-     * @param bitmap Camera frame as a Bitmap.
+     * @param jpegData Camera frame as a Bitmap.
      */
 
 

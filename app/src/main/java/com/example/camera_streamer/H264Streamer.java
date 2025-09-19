@@ -28,6 +28,8 @@ import java.util.Random;
  * Notes:
  * - This is intentionally small/minimal. Production servers require more checks/timeouts.
  * - Caller should call sendAnnexBFrame(...) with the full Annex-B access unit (one or more NALs) as produced by MediaCodec output.
+ *  - Low latency ffplay command:
+ *  ffplay -framedrop -fflags nobuffer+fastseek+flush_packets -flags low_delay -max_delay 0 -vf setpts=0 -infbuf -autoexit rtsp://ip:port
  */
 public class H264Streamer {
     private static final String TAG = "H264Streamer";
@@ -55,8 +57,6 @@ public class H264Streamer {
     private volatile OutputStream rtspOut = null;
     private volatile boolean clientStreaming = false;
     private volatile boolean clientInterleaved = true;
-
-    // UDP support
     private volatile boolean clientUdp = false;
     private volatile String clientIp = null;
     private volatile int clientRtpPort = 0;
@@ -65,13 +65,12 @@ public class H264Streamer {
     private DatagramSocket udpRtcpSocket = null;
 
     // Constants
-    private static final byte[] START_CODE_3 = {0x00, 0x00, 0x01};
     private static final byte[] START_CODE_4 = {0x00, 0x00, 0x00, 0x01};
     private static final int RTP_HEADER_SIZE = 12;
     private static final int RTP_MAX_PAYLOAD = 1400; // keep < MTU
 
-    public H264Streamer(int rtspPort, String sdpIp) {
-        this.RTSP_PORT = rtspPort;
+    public H264Streamer(int port, String sdpIp) {
+        this.RTSP_PORT = port;
         this.SDP_IP = sdpIp;
         startServer();
     }
@@ -513,7 +512,7 @@ public class H264Streamer {
                                     udpRtpSocket = new DatagramSocket(0);
                                 }
                                 if (udpRtcpSocket == null || udpRtcpSocket.isClosed()) {
-                                    udpRtcpSocket = new DatagramSocket(0);
+                                    udpRtcpSocket = new DatagramSocket(RTSP_PORT + 1);
                                 }
                             } catch (IOException e) {
                                 Log.e(TAG, "Failed to open UDP sockets", e);
@@ -591,4 +590,5 @@ public class H264Streamer {
         udpRtcpSocket = null;
         Log.d(TAG, "RTSP client closed");
     }
+
 }

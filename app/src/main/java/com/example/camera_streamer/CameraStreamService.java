@@ -54,8 +54,6 @@ import java.util.Arrays;
 public class CameraStreamService extends Service {
     private static final String TAG = "CameraStreamService";
     private static final String CHANNEL_ID = "CameraStreamChannel";
-    private static final int RTSP_PORT = 8554;
-    private static final int MJPEG_PORT = 8080;
     private static final int NOTIF_ID = 1;
     private CameraDevice cameraDevice;
     private CameraCaptureSession captureSession;
@@ -67,6 +65,7 @@ public class CameraStreamService extends Service {
     private boolean encoderRunning = false;
 
     private String cameraId = "0";
+    private int port;
     private String streamType = "RTSP";
     private int width;
     private int height;
@@ -76,7 +75,6 @@ public class CameraStreamService extends Service {
     private int lastFrameSize =  1000;
     private H264Streamer rtspStreamer;
     private MJPEGStreamer mjpegStreamer;
-    private long lastTimestamp;
     public boolean debug = true;
     private long lastDebugUpdateTime;
     private DebugInfo debugInfo;
@@ -89,11 +87,7 @@ public class CameraStreamService extends Service {
         cameraThread = new HandlerThread("CameraThread");
         cameraThread.start();
         cameraHandler = new Handler(cameraThread.getLooper());
-        String localIp = getLocalIp();
-        rtspStreamer = new H264Streamer(RTSP_PORT, localIp);
-        mjpegStreamer = new MJPEGStreamer(MJPEG_PORT);
         debugInfo = new DebugInfo();
-
     }
 
     private void notifyServerState(boolean running) {
@@ -107,6 +101,7 @@ public class CameraStreamService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || intent.getAction() == null) return START_STICKY;
 
+
         String action = intent.getAction();
         if ("START_STREAM".equals(action)) {
             cameraId = intent.getStringExtra("CAMERA_ID");
@@ -115,10 +110,24 @@ public class CameraStreamService extends Service {
             streamType = intent.getStringExtra("STREAM_TYPE");
             fps = intent.getIntExtra("FPS", fps);
             bitrate = intent.getIntExtra("BITRATE", bitrate);
-            String port = streamType.equals("MJPEG") ? String.valueOf(MJPEG_PORT) : String.valueOf(RTSP_PORT);
+            port = intent.getIntExtra("PORT", port);
             startForeground(NOTIF_ID, buildNotification("Streaming " + streamType + " on port " + port));
             startCameraAndEncoder();
+
+            // Init streamer
+            switch (streamType) {
+                case "RTSP": {
+                    String localIp = getLocalIp();
+                    rtspStreamer = new H264Streamer(port, getLocalIp());
+                    break;
+                }
+                case "MJPEG": {
+                    mjpegStreamer = new MJPEGStreamer(port);
+                    break;
+                }
+            }
             notifyServerState(true);
+
         } else if ("STOP_STREAM".equals(action)) {
             stopEverything();
             stopForeground(true);
@@ -131,6 +140,7 @@ public class CameraStreamService extends Service {
             streamType = intent.getStringExtra("STREAM_TYPE");
             fps = intent.getIntExtra("FPS", fps);
             bitrate = intent.getIntExtra("BITRATE", bitrate);
+            port = intent.getIntExtra("PORT", port);
             restartStreaming();
         }
         return START_STICKY;
@@ -162,13 +172,23 @@ public class CameraStreamService extends Service {
 
     private void restartStreaming() {
         stopEverything();
-        String localIp = getLocalIp();
-        rtspStreamer = new H264Streamer(RTSP_PORT, localIp);
-        mjpegStreamer = new MJPEGStreamer(MJPEG_PORT);
+        switch (streamType) {
+            case "RTSP": {
+                String localIp = getLocalIp();
+                rtspStreamer = new H264Streamer(port, getLocalIp());
+                break;
+            }
+            case "MJPEG": {
+                mjpegStreamer = new MJPEGStreamer(port);
+                break;
+            }
+        }
         startCameraAndEncoder();
     }
 
+
     private void stopEverything() {
+
         encoderRunning = false;
         if (captureSession != null) {
             captureSession.close();
@@ -269,6 +289,7 @@ public class CameraStreamService extends Service {
                         rtspStreamer.sendAnnexBFrame(data, isKey);
 
                         try {
+                            Class.forName("com.example.camera_streamer.MainActivity").getMethod("updateBandwidth", long.class).invoke(null, (long) info.size);
                             Class.forName("com.example.camera_streamer.MainActivity")
                                     .getMethod("updateFrameCount")
                                     .invoke(null);

@@ -42,6 +42,7 @@ android {
 
 
 dependencies {
+    implementation("com.google.android.material:material:1.12.0")
     implementation("com.github.pedroSG94.RootEncoder:library:2.6.4")
     // optional extra sources
     implementation("com.github.pedroSG94.RootEncoder:library:2.6.4")

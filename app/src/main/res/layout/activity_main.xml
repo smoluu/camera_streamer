@@ -1,159 +1,198 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="16dp"
-    android:background="?android:windowBackground">
+    android:fillViewport="true"
+    android:scrollbars="none">
 
-    <TextView
-        android:id="@+id/url_text"
+
+    <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:app="http://schemas.android.com/apk/res-auto"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="Stream URL:"
-        style="@style/Widget.CameraStreamer.TextView" />
+        android:layout_height="match_parent"
+        android:background="@color/dark_gray"
+        android:orientation="vertical"
+        android:padding="16dp">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="Camera:"
-        style="@style/Widget.CameraStreamer.TextView" />
-
-    <Spinner
-        android:id="@+id/camera_spinner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        style="@style/Widget.CameraStreamer.Spinner" />
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="Stream type:"
-        style="@style/Widget.CameraStreamer.TextView" />
-
-    <Spinner
-        android:id="@+id/streamtype_spinner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        style="@style/Widget.CameraStreamer.Spinner" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="75dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/textView"
+        <!-- Stream URL -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/url_text"
             style="@style/Widget.CameraStreamer.TextView"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Stream URL:" />
+
+        <!-- Camera Label -->
+        <com.google.android.material.textview.MaterialTextView
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Camera:" />
+
+        <!-- Camera Spinner -->
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/camera_spinner"
+            style="@style/Widget.CameraStreamer.Spinner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp" />
+
+        <!-- Stream Type Label -->
+        <com.google.android.material.textview.MaterialTextView
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Stream Type:" />
+
+        <!-- Stream Type Spinner -->
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/streamtype_spinner"
+            style="@style/Widget.CameraStreamer.Spinner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp" />
+
+        <!-- Port Label -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/port_label"
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
             android:text="Port:" />
 
-        <Space
-            android:layout_width="33dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1" />
-
-        <EditText
-            android:id="@+id/port_text"
-            style="@style/Widget.CameraStreamer.EditText"
-            android:layout_width="321dp"
+        <!-- Port Input -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:hint="Port"
-            android:inputType="numberSigned"
-            android:text="8554" />
-    </LinearLayout>
+            app:boxBackgroundColor="@color/light_gray"
+            app:boxBackgroundMode="filled">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="Resolution:"
-        style="@style/Widget.CameraStreamer.TextView" />
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/port_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:maxLength="5"
+                android:text="8554" />
+        </com.google.android.material.textfield.TextInputLayout>
 
-    <Spinner
-        android:id="@+id/resolution_spinner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        style="@style/Widget.CameraStreamer.Spinner" />
-
-    <TextView
-        android:id="@+id/bitrate_text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="Bitrate: 1000 KBit/s"
-        style="@style/Widget.CameraStreamer.TextView" />
-
-    <SeekBar
-        android:id="@+id/bitrate_slider"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:max="50000"
-        android:min="200"
-        android:progress="1000"
-        style="@style/Widget.CameraStreamer.SeekBar" />
-
-    <TextView
-        android:id="@+id/fps_text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="FPS: 30"
-        style="@style/Widget.CameraStreamer.TextView" />
-
-    <SeekBar
-        android:id="@+id/fps_slider"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:max="30"
-        android:min="1"
-        android:progress="30"
-        style="@style/Widget.CameraStreamer.SeekBar" />
-
-    <TextView
-        android:id="@+id/bandwidth_text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="Bandwidth: 0.00 KB/s"
-        style="@style/Widget.CameraStreamer.TextView" />
-
-    <com.example.camera_streamer.BandwidthGraphView
-        android:id="@+id/bandwidth_graph"
-        android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:layout_marginBottom="8dp" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center">
-
-        <Button
-            android:id="@+id/start_button"
-            android:layout_width="wrap_content"
+        <!-- Resolution Label -->
+        <com.google.android.material.textview.MaterialTextView
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:text="Start Streaming"
-            style="@style/Widget.CameraStreamer.Button" />
+            android:layout_marginBottom="8dp"
+            android:text="Resolution:" />
 
-        <Button
-            android:id="@+id/stop_button"
-            android:layout_width="wrap_content"
+        <!-- Resolution Spinner -->
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/resolution_spinner"
+            style="@style/Widget.CameraStreamer.Spinner"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Stop Streaming"
-            style="@style/Widget.CameraStreamer.Button" />
+            android:layout_marginBottom="8dp" />
+
+        <!-- Bitrate Label -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/bitrate_text"
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+
+            android:text="Bitrate: 200 KBit/s" />
+
+        <!-- Bitrate Slider -->
+        <com.google.android.material.slider.Slider
+            android:id="@+id/bitrate_slider"
+            style="@style/Widget.CameraStreamer.SeekBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:value="4500"
+            android:valueFrom="200"
+            android:valueTo="50000"
+            app:labelBehavior="gone" />
+
+        <!-- FPS Label -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/fps_text"
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="FPS: 30" />
+
+        <!-- FPS Slider -->
+        <com.google.android.material.slider.Slider
+            android:id="@+id/fps_slider"
+            style="@style/Widget.CameraStreamer.SeekBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:value="30"
+            android:valueFrom="1"
+            android:valueTo="30"
+            app:labelBehavior="gone" />
+
+        <!-- Camera Bandwidth Label -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/camera_bandwidth_fps_text"
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Camera Stats:" />
+
+        <!-- Camera Bandwidth and FPS Graph -->
+        <com.example.camera_streamer.CameraBandwithFpsGraphView
+            android:id="@+id/camera_bandwidth_fps_graph"
+            android:layout_width="match_parent"
+            android:layout_height="100dp"
+            android:layout_marginBottom="8dp"
+            android:background="@color/light_gray" />
+
+        <!-- Network Bandwidth Label -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/network_bandwidth_text"
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Network Bandwidth:" />
+
+        <!-- Network Bandwidth Graph -->
+        <com.example.camera_streamer.NetworkBandwidthGraphView
+            android:id="@+id/network_bandwidth_graph"
+            android:layout_width="match_parent"
+            android:layout_height="100dp"
+            android:layout_marginBottom="8dp"
+            android:background="@color/light_gray" />
+
+        <!-- Start and Stop Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/start_button"
+                style="@style/Widget.CameraStreamer.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="Start Streaming" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/stop_button"
+                style="@style/Widget.CameraStreamer.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Stop Streaming" />
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</ScrollView>

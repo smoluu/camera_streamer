@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">camera_streamer</string>
+    <string name="resolution">Resolution</string>
 </resources>

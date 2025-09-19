@@ -1,20 +1,18 @@
 package com.example.camera_streamer;
 
 import android.Manifest;
-import android.annotation.SuppressLint;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Rect;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
+import android.net.TrafficStats;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -22,22 +20,28 @@ import android.os.Looper;
 import android.text.format.Formatter;
 import android.util.Log;
 import android.util.Size;
-import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.SeekBar;
-import android.widget.Spinner;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.AppCompatSpinner;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.slider.Slider;
+import com.google.android.material.textview.MaterialTextView;
+import com.google.android.material.textfield.TextInputEditText;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,42 +49,63 @@ import java.util.Map;
 public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
     private static final int REQUEST_CAMERA_PERMISSION = 100;
-    private Spinner cameraSpinner;
-    private TextView bitrateText;
-    private SeekBar bitrateSlider;
-    private Spinner resolutionSpinner;
-    private SeekBar fpsSlider;
-    private TextView fpsText;
-    public Button startButton;
-    private Button stopButton;
-    private Spinner streamTypeSpinner;
-    private TextView bandwidthText;
-    private TextView urlText;
-    private BandwidthGraphView bandwidthGraphView;
+    private AppCompatSpinner cameraSpinner;
+    private AppCompatSpinner streamTypeSpinner;
+    private MaterialTextView bitrateText;
+    private Slider bitrateSlider;
+    private AppCompatSpinner resolutionSpinner;
+    private Slider fpsSlider;
+    private MaterialTextView fpsText;
+    private MaterialButton startButton;
+    private MaterialButton stopButton;
+    private MaterialTextView urlText;
+    private TextInputEditText portInput;
+    private CameraBandwithFpsGraphView cameraBandwithFpsGraphView;
+    private NetworkBandwidthGraphView networkBandwidthGraphView;
     private List<String> cameraIds;
+    private List<String> resStrings = new ArrayList<>();
     private List<String> cameraNames;
     private Map<String, List<Size>> cameraResolutions;
-    private Handler bandwidthHandler;
-    private Runnable bandwidthUpdater;
+    private Handler bandwidthFpsHandler;
+    private Runnable bandwidthFpsUpdater;
+    private long lastNetworkUpdateTime = 0;
+    private long lastRx = 0;
+    private long lastTx = 0;
+    private float avgRx = 0f;
+    private float avgTx = 0f;
     private static long totalBytes = 0;
     private static long totalFrameCount = 0;
     private static long lastUpdateTime = 0;
     private boolean isStreaming = false;
+    private ArrayList<String> streamTypes = new ArrayList<String>() { { add("RTSP"); add("MJPEG");}};
+    private long lastTextUpdateTime;
+    private int selectedCameraIndex = 0;
     private String streamType;
 
     // Called by CameraStreamService to update bandwidth
     public static void updateBandwidth(long frameSizeBytes) {
         totalBytes += frameSizeBytes;
     }
+
     public static void updateFrameCount() {
         totalFrameCount += 1;
     }
+
     private void updateStartButtonColor(boolean serverRunning) {
         if (serverRunning) {
-            startButton.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#5bff2e")));
+            startButton.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#FF616161"))); // gray
         } else {
-            startButton.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#CCCCCCCC")));
+            startButton.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#FF313131"))); // light_gray
         }
+    }
+
+    private Handler networkHandler;
+    private Runnable networkUpdater;
+
+    // Helper to snap slider value to valid step
+    private float snapToStep(float value, float valueFrom, float stepSize) {
+        if (stepSize <= 0) return value;
+        return valueFrom + Math.round((value - valueFrom) / stepSize) * stepSize;
     }
 
     @Override
@@ -97,19 +122,18 @@ public class MainActivity extends AppCompatActivity {
         fpsText = findViewById(R.id.fps_text);
         startButton = findViewById(R.id.start_button);
         stopButton = findViewById(R.id.stop_button);
-        bandwidthText = findViewById(R.id.bandwidth_text);
         urlText = findViewById(R.id.url_text);
-        bandwidthGraphView = findViewById(R.id.bandwidth_graph);
+        portInput = findViewById(R.id.port_input);
+        cameraBandwithFpsGraphView = findViewById(R.id.camera_bandwidth_fps_graph);
+        networkBandwidthGraphView = findViewById(R.id.network_bandwidth_graph);
 
         cameraIds = new ArrayList<>();
         cameraNames = new ArrayList<>();
         cameraResolutions = new HashMap<>();
         populateCameraList();
 
-        // populate streamType spinner
-        ArrayList<String> streamTypes = new ArrayList<>();
-        streamTypes.add("RTSP");
-        streamTypes.add("MJPEG");
+        // Populate streamType spinner
+
         ArrayAdapter<String> streamTypeAdapter = new ArrayAdapter<>(
                 this,
                 android.R.layout.simple_spinner_item,
@@ -119,90 +143,205 @@ public class MainActivity extends AppCompatActivity {
         streamTypeSpinner.setAdapter(streamTypeAdapter);
         streamTypeSpinner.setSelection(0);
         streamTypeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
+                streamType = parent.getItemAtPosition(position).toString();
                 if (isStreaming) updateStreamSettings();
-                streamType = streamTypes.get(position);
+                saveCameraSettings();
             }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
         });
 
-        ArrayAdapter<String> cameraAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, cameraNames);
+        // Populate camera spinner
+        ArrayAdapter<String> cameraAdapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_item,
+                cameraNames
+        );
         cameraAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         cameraSpinner.setAdapter(cameraAdapter);
         if (!cameraIds.isEmpty()) {
             cameraSpinner.setSelection(0);
+            selectedCameraIndex = 0;
         }
-
-        bitrateSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                bitrateText.setText("Bitrate: " + progress + " KBit/s");
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {
-                if (isStreaming) updateStreamSettings();
-            }
-        });
-
-        updateResolutionSpinner();
-
         cameraSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
+                selectedCameraIndex = position;
                 updateResolutionSpinner();
                 if (isStreaming) updateStreamSettings();
+                saveCameraSettings();
             }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
         });
 
+        // Populate port spinner
+        ArrayAdapter<String> portAdapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_item
+        );
+
+
+        // Bitrate slider
+        bitrateSlider.addOnChangeListener((slider, value, fromUser) -> {
+            bitrateText.setText("Bitrate: " + (int) value + " KBit/s");
+        });
+        bitrateSlider.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
+            @Override
+            public void onStartTrackingTouch(Slider slider) {}
+            @Override
+            public void onStopTrackingTouch(Slider slider) {
+                if (isStreaming) updateStreamSettings();
+                saveCameraSettings();
+            }
+        });
+
+        // Populate resolution spinner
+        updateResolutionSpinner();
         resolutionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
                 if (isStreaming) updateStreamSettings();
+                saveCameraSettings();
             }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
         });
 
-        fpsSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                fpsText.setText("FPS: " + (progress + 1));
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+        // FPS slider
+        fpsSlider.addOnChangeListener((slider, value, fromUser) -> {
+            fpsText.setText("FPS: " + (int) value);
+        });
+        fpsSlider.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
+            @Override
+            public void onStartTrackingTouch(Slider slider) {}
+            @Override
+            public void onStopTrackingTouch(Slider slider) {
                 if (isStreaming) updateStreamSettings();
+                saveCameraSettings();
             }
         });
 
         String ipAddress = getIpAddress();
         urlText.setText("Stream URL: " + ipAddress);
 
-        bandwidthHandler = new Handler(Looper.getMainLooper());
-        bandwidthUpdater = new Runnable() {
-            @Override public void run() {
+        // Bandwidth and FPS graph update
+        bandwidthFpsHandler = new Handler(Looper.getMainLooper());
+        bandwidthFpsUpdater = new Runnable() {
+            long lastTextUpdateTime = System.currentTimeMillis();
+            double accumulatedBytes = 0;
+            int accumulatedFrames = 0;
+            float smoothBandwidth = 0f;
+
+            @Override
+            public void run() {
                 long now = System.currentTimeMillis();
-                if (lastUpdateTime > 0) {
-                    double seconds = (now - lastUpdateTime) / 1000.0;
-                    double kbps = (totalBytes * 8.0 / seconds) / 1000.0;
-                    int fps = seconds > 0 ? (int)(totalFrameCount / seconds) : 0;
-                    bandwidthText.setText(String.format("Bandwidth: %.2f KB/s   FPS: %d", kbps / 8.0, fps));
-                    bandwidthGraphView.addDataPoint((float)(kbps / 8.0));
-                    totalBytes = 0;
-                    totalFrameCount = 0;
+                double deltaSec = (now - lastUpdateTime) / 1000.0;
+                if (deltaSec <= 0) deltaSec = 0.001;
+
+                double kbpsInstant = (totalBytes * 8.0 / deltaSec) / 1000.0;
+                smoothBandwidth = smoothValue(smoothBandwidth, (float) kbpsInstant, 0.2f);
+                cameraBandwithFpsGraphView.addSample(smoothBandwidth);
+
+                accumulatedBytes += totalBytes;
+                accumulatedFrames += totalFrameCount;
+
+                if (now - lastTextUpdateTime >= 1000) {
+                    double seconds = (now - lastTextUpdateTime) / 1000.0;
+                    double avgKbps = (accumulatedBytes * 8.0 / seconds) / 1000.0;
+                    int avgFps = (int)(accumulatedFrames / seconds);
+                    cameraBandwithFpsGraphView.setOverlayText(
+                            String.format("BW: %.2f kbit/s\nFPS: %d", avgKbps, avgFps)
+                    );
+                    accumulatedBytes = 0;
+                    accumulatedFrames = 0;
+                    lastTextUpdateTime = now;
                 }
+
+                totalBytes = 0;
+                totalFrameCount = 0;
                 lastUpdateTime = now;
-                bandwidthHandler.postDelayed(this, 1000);
+                bandwidthFpsHandler.postDelayed(this, 100);
             }
         };
-        bandwidthHandler.post(bandwidthUpdater);
+        bandwidthFpsHandler.post(bandwidthFpsUpdater);
 
+        // Network bandwidth update
+        lastRx = TrafficStats.getTotalRxBytes();
+        lastTx = TrafficStats.getTotalTxBytes();
+        lastNetworkUpdateTime = System.currentTimeMillis();
+        lastTextUpdateTime = System.currentTimeMillis();
+
+        networkHandler = new Handler(Looper.getMainLooper());
+        networkUpdater = new Runnable() {
+            long accumulatedRx = 0;
+            long accumulatedTx = 0;
+
+            @Override
+            public void run() {
+                long now = System.currentTimeMillis();
+                long nowRx = TrafficStats.getTotalRxBytes();
+                long nowTx = TrafficStats.getTotalTxBytes();
+
+                long deltaRx = nowRx - lastRx;
+                long deltaTx = nowTx - lastTx;
+
+                float deltaTimeSec = (now - lastNetworkUpdateTime) / 1000f;
+                if (deltaTimeSec <= 0f) deltaTimeSec = 0.001f;
+
+                float rxKbpsGraph = (deltaRx * 8f / 1000f) / deltaTimeSec;
+                float txKbpsGraph = (deltaTx * 8f / 1000f) / deltaTimeSec;
+
+                if (avgRx == 0f) avgRx = rxKbpsGraph;
+                if (avgTx == 0f) avgTx = txKbpsGraph;
+
+                avgRx = smoothValue(avgRx, rxKbpsGraph, 0.2f);
+                avgTx = smoothValue(avgTx, txKbpsGraph, 0.2f);
+
+                networkBandwidthGraphView.addSample(avgTx, avgRx);
+
+                accumulatedRx += deltaRx;
+                accumulatedTx += deltaTx;
+
+                if (now - lastTextUpdateTime >= 1000) {
+                    float textDeltaSec = (now - lastTextUpdateTime) / 1000f;
+                    float rxKbpsText = (accumulatedRx * 8f / 1000f) / textDeltaSec;
+                    float txKbpsText = (accumulatedTx * 8f / 1000f) / textDeltaSec;
+
+                    networkBandwidthGraphView.setOverlayText(
+                            String.format("U: %.0f kbit/s\nD: %.0f kbit/s", txKbpsText, rxKbpsText)
+                    );
+
+                    accumulatedRx = 0;
+                    accumulatedTx = 0;
+                    lastTextUpdateTime = now;
+                }
+
+                lastRx = nowRx;
+                lastTx = nowTx;
+                lastNetworkUpdateTime = now;
+                networkHandler.postDelayed(this, 100);
+            }
+        };
+        networkHandler.post(networkUpdater);
+
+        // Start and stop buttons
         startButton.setOnClickListener(v -> {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
                     ContextCompat.checkSelfPermission(this, Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this,
-                        new String[]{Manifest.permission.CAMERA, Manifest.permission.INTERNET}, 100);
+                        new String[]{Manifest.permission.CAMERA, Manifest.permission.INTERNET}, REQUEST_CAMERA_PERMISSION);
             } else {
                 startStreaming();
             }
         });
 
         stopButton.setOnClickListener(v -> stopStreaming());
+
+        // Load settings from shared preferences
+        loadCameraSettings();
     }
 
     private String getIpAddress() {
@@ -214,7 +353,6 @@ public class MainActivity extends AppCompatActivity {
     private void populateCameraList() {
         CameraManager manager = (CameraManager) getSystemService(CAMERA_SERVICE);
         try {
-            // Get supported H.264 encoder capabilities
             MediaCodecInfo.CodecCapabilities codecCaps = null;
             MediaCodecInfo[] codecInfos = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
             for (MediaCodecInfo codecInfo : codecInfos) {
@@ -228,7 +366,6 @@ public class MainActivity extends AppCompatActivity {
                 if (codecCaps != null) break;
             }
 
-            // Get supported video sizes for AVC
             MediaCodecInfo.VideoCapabilities videoCaps = null;
             if (codecCaps != null) {
                 videoCaps = codecCaps.getVideoCapabilities();
@@ -257,15 +394,10 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
                 if (res.isEmpty()) {
-                    res.add(new Size(640, 480)); // fallback
+                    res.add(new Size(640, 480));
                 }
 
-                // Sort by area
-                Collections.sort(res, (a, b) -> Integer.compare(
-                        a.getWidth() * a.getHeight(),
-                        b.getWidth() * b.getHeight()
-                ));
-
+                Collections.sort(res, Comparator.comparingInt(a -> a.getWidth() * a.getHeight()));
                 cameraResolutions.put(id, res);
 
                 String name = "Camera " + id;
@@ -285,44 +417,62 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateResolutionSpinner() {
-        int pos = cameraSpinner.getSelectedItemPosition();
-        List<String> resStrings = new ArrayList<>();
-        if (pos >= 0 && pos < cameraIds.size()) {
-            String camId = cameraIds.get(pos);
+        resStrings.clear();
+        if (selectedCameraIndex >= 0 && selectedCameraIndex < cameraIds.size()) {
+            String camId = cameraIds.get(selectedCameraIndex);
             for (Size s : cameraResolutions.getOrDefault(camId, new ArrayList<>())) {
                 resStrings.add(s.getWidth() + "x" + s.getHeight());
             }
         }
         if (resStrings.isEmpty()) resStrings.add("640x480");
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, resStrings);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        resolutionSpinner.setAdapter(adapter);
+
+        ArrayAdapter<String> resolutionAdapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_item,
+                resStrings
+        );
+        resolutionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        resolutionSpinner.setAdapter(resolutionAdapter);
         int defaultIndex = resStrings.indexOf("640x480");
-        if (defaultIndex != -1) resolutionSpinner.setSelection(defaultIndex);
+        if (defaultIndex != -1) {
+            resolutionSpinner.setSelection(defaultIndex);
+        }
     }
 
     private void startStreaming() {
-        int pos = cameraSpinner.getSelectedItemPosition();
-        if (pos < 0 || pos >= cameraIds.size()) {
+        if (selectedCameraIndex < 0 || selectedCameraIndex >= cameraIds.size()) {
             Toast.makeText(this, "Please select a camera", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (isStreaming) {
+            Toast.makeText(this, "Already streaming", Toast.LENGTH_SHORT).show();
+            return;
+        }
 
-        String cameraId = cameraIds.get(pos);
-        String res = resolutionSpinner.getSelectedItem() != null ? resolutionSpinner.getSelectedItem().toString() : "640x480";
-        String streamType = streamTypeSpinner.getSelectedItem() != null ? streamTypeSpinner.getSelectedItem().toString() : "RTSP";
+        String cameraId = cameraIds.get(selectedCameraIndex);
+        String res = resolutionSpinner.getSelectedItem().toString();
+        String streamType = streamTypeSpinner.getSelectedItem().toString();
+        String portStr = portInput.getText().toString().trim();
+        if (portStr.isEmpty()) portStr = "8554"; // fallback
+        int port;
+        try {
+            port = Integer.parseInt(portStr);
+        } catch (NumberFormatException e) {
+            Toast.makeText(this, "Invalid port number", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(port > 65535 || port <= 0) {
+            Toast.makeText(this, "Invalid port number try 0-65535", Toast.LENGTH_SHORT).show();
+            return;
+        }
 
         String[] parts = res.split("x");
         int width = Integer.parseInt(parts[0]);
         int height = Integer.parseInt(parts[1]);
         updateStartButtonColor(true);
 
-
-        int fps = fpsSlider.getProgress() + 1;
-        int bitrate = bitrateSlider.getProgress();
-        Log.d(TAG, bitrate + " " + fps + " " + width + " " + height);
-
-
+        int fps = (int) fpsSlider.getValue();
+        int bitrate = (int) bitrateSlider.getValue();
 
         Intent intent = new Intent(this, CameraStreamService.class);
         intent.setAction("START_STREAM");
@@ -332,28 +482,94 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("PREVIEW_WIDTH", width);
         intent.putExtra("PREVIEW_HEIGHT", height);
         intent.putExtra("FPS", fps);
-        intent.putExtra("UDP_PORT", 5000);
+        intent.putExtra("PORT", port);
         startForegroundService(intent);
 
         isStreaming = true;
         Toast.makeText(this, "Streaming started", Toast.LENGTH_SHORT).show();
     }
 
-    private void updateStreamSettings() {
-        int pos = cameraSpinner.getSelectedItemPosition();
-        if (pos < 0 || pos >= cameraIds.size()) return;
+    private void saveCameraSettings() {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("cameraId", cameraIds.get(selectedCameraIndex));
+            obj.put("resolution", resolutionSpinner.getSelectedItem().toString());
+            obj.put("streamType", streamTypeSpinner.getSelectedItem().toString());
+            obj.put("fps", (int) fpsSlider.getValue());
+            obj.put("bitrate", (int) bitrateSlider.getValue());
+            obj.put("port", portInput.getText().toString().trim());
 
-        String cameraId = cameraIds.get(pos);
-        String res = resolutionSpinner.getSelectedItem() != null ? resolutionSpinner.getSelectedItem().toString() : "640x480";
-        String streamType = streamTypeSpinner.getSelectedItem() != null ? streamTypeSpinner.getSelectedItem().toString() : "RTSP";
+
+            getSharedPreferences("camera_settings", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("settings_json", obj.toString())
+                    .apply();
+        } catch (JSONException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private void loadCameraSettings() {
+        SharedPreferences prefs = getSharedPreferences("camera_settings", Context.MODE_PRIVATE);
+        String json = prefs.getString("settings_json", null);
+        if (json == null) return;
+
+        try {
+            JSONObject obj = new JSONObject(json);
+            String cameraId = obj.getString("cameraId");
+            String resolution = obj.getString("resolution");
+            String streamType = obj.getString("streamType");
+            int fps = obj.getInt("fps");
+            int bitrate = obj.getInt("bitrate");
+            int port = obj.optInt("port", 8554);
+
+            // Snap bitrate to valid step
+            bitrateSlider.setValue(bitrate);
+            bitrateText.setText("Bitrate: " + (int) bitrate + " KBit/s");
+
+            fpsSlider.setValue(fps);
+            portInput.setText(String.format("%d", port));
+
+            ArrayAdapter<CharSequence> streamTypeAdapter = (ArrayAdapter<CharSequence>) streamTypeSpinner.getAdapter();
+            int streamTypePos = streamTypeAdapter.getPosition(streamType);
+            if (streamTypePos >= 0) streamTypeSpinner.setSelection(streamTypePos);
+
+
+            int camPos = cameraIds.indexOf(cameraId);
+            if (camPos >= 0) {
+                selectedCameraIndex = camPos;
+                cameraSpinner.setSelection(camPos);
+                updateResolutionSpinner();
+                ArrayAdapter<String> resolutionAdapter = (ArrayAdapter<String>) resolutionSpinner.getAdapter();
+                int resPos = resolutionAdapter.getPosition(resolution);
+                if (resPos >= 0) resolutionSpinner.setSelection(resPos);
+            }
+        } catch (JSONException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private void updateStreamSettings() {
+        if (selectedCameraIndex < 0 || selectedCameraIndex >= cameraIds.size()) return;
+
+        String cameraId = cameraIds.get(selectedCameraIndex);
+        String res = resolutionSpinner.getSelectedItem().toString();
+        String streamType = streamTypeSpinner.getSelectedItem().toString();
+        String portStr = portInput.getText().toString().trim();
+        if (portStr.isEmpty()) portStr = "8554";
+        int port;
+        try {
+            port = Integer.parseInt(portStr);
+        } catch (NumberFormatException e) {
+            Toast.makeText(this, "Invalid port number", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
         String[] parts = res.split("x");
         int width = Integer.parseInt(parts[0]);
         int height = Integer.parseInt(parts[1]);
-
-
-
-        int fps = fpsSlider.getProgress() + 1;
-        int bitrate = bitrateSlider.getProgress();
+        int fps = (int) fpsSlider.getValue();
+        int bitrate = (int) bitrateSlider.getValue();
 
         Intent intent = new Intent(this, CameraStreamService.class);
         intent.setAction("UPDATE_STREAM");
@@ -363,7 +579,7 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("PREVIEW_WIDTH", width);
         intent.putExtra("PREVIEW_HEIGHT", height);
         intent.putExtra("FPS", fps);
-        intent.putExtra("UDP_PORT", 5000);
+        intent.putExtra("PORT", port);
         startService(intent);
 
         Toast.makeText(this, "Stream settings updated", Toast.LENGTH_SHORT).show();
@@ -375,7 +591,6 @@ public class MainActivity extends AppCompatActivity {
         startService(intent);
         isStreaming = false;
         updateStartButtonColor(false);
-
         Toast.makeText(this, "Streaming stopped", Toast.LENGTH_SHORT).show();
     }
 
@@ -391,10 +606,23 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private float smoothValue(float oldAvg, float newValue, float alpha) {
+        return oldAvg + alpha * (newValue - oldAvg);
+    }
+
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        bandwidthHandler.removeCallbacks(bandwidthUpdater);
+        bandwidthFpsHandler.removeCallbacks(bandwidthFpsUpdater);
+        networkHandler.removeCallbacks(networkUpdater);
         if (isStreaming) stopStreaming();
+    }
+
+    public ArrayList<String> getStreamTypes() {
+        return streamTypes;
+    }
+
+    public void setStreamTypes(ArrayList<String> streamTypes) {
+        this.streamTypes = streamTypes;
     }
 }
