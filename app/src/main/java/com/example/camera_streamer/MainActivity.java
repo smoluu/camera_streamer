@@ -1,8 +1,10 @@
 package com.example.camera_streamer;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -28,6 +30,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.AppCompatSpinner;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.slider.Slider;
@@ -62,6 +65,7 @@ public class MainActivity extends AppCompatActivity {
     private TextInputEditText portInput;
     private CameraBandwithFpsGraphView cameraBandwithFpsGraphView;
     private NetworkBandwidthGraphView networkBandwidthGraphView;
+    private BatteryStatusGraphView batteryStatusGraphView;
     private List<String> cameraIds;
     private List<String> resStrings = new ArrayList<>();
     private List<String> cameraNames;
@@ -81,6 +85,9 @@ public class MainActivity extends AppCompatActivity {
     private long lastTextUpdateTime;
     private int selectedCameraIndex = 0;
     private String streamType;
+    private BroadcastReceiver batteryReceiver;
+    private ArrayAdapter<String> resolutionAdapter;
+
 
     // Called by CameraStreamService to update bandwidth
     public static void updateBandwidth(long frameSizeBytes) {
@@ -122,10 +129,26 @@ public class MainActivity extends AppCompatActivity {
         fpsText = findViewById(R.id.fps_text);
         startButton = findViewById(R.id.start_button);
         stopButton = findViewById(R.id.stop_button);
-        urlText = findViewById(R.id.url_text);
         portInput = findViewById(R.id.port_input);
         cameraBandwithFpsGraphView = findViewById(R.id.camera_bandwidth_fps_graph);
         networkBandwidthGraphView = findViewById(R.id.network_bandwidth_graph);
+        batteryStatusGraphView = findViewById(R.id.battery_status_graph);
+
+        // Start the BatteryMonitorService
+        startService(new Intent(this, BatteryMonitorService.class));
+        // Set up BroadcastReceiver
+        batteryReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                float currentmA = intent.getFloatExtra("current_mA", -1);
+                String status = String.format("CD: %.2f mA", currentmA);
+                batteryStatusGraphView.setOverlayText(status);
+                batteryStatusGraphView.addSample(currentmA);
+            }
+        };
+        // Register receiver
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+        batteryReceiver, new IntentFilter(BatteryMonitorService.getBatteryUpdate()));
 
         cameraIds = new ArrayList<>();
         cameraNames = new ArrayList<>();
@@ -199,7 +222,13 @@ public class MainActivity extends AppCompatActivity {
         });
 
         // Populate resolution spinner
-        updateResolutionSpinner();
+        resolutionAdapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_item,
+                resStrings
+        );
+        resolutionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        resolutionSpinner.setAdapter(resolutionAdapter);
         resolutionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, android.view.View view, int position, long id) {
@@ -223,9 +252,6 @@ public class MainActivity extends AppCompatActivity {
                 saveCameraSettings();
             }
         });
-
-        String ipAddress = getIpAddress();
-        urlText.setText("Stream URL: " + ipAddress);
 
         // Bandwidth and FPS graph update
         bandwidthFpsHandler = new Handler(Looper.getMainLooper());
@@ -426,17 +452,7 @@ public class MainActivity extends AppCompatActivity {
         }
         if (resStrings.isEmpty()) resStrings.add("640x480");
 
-        ArrayAdapter<String> resolutionAdapter = new ArrayAdapter<>(
-                this,
-                android.R.layout.simple_spinner_item,
-                resStrings
-        );
-        resolutionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        resolutionSpinner.setAdapter(resolutionAdapter);
-        int defaultIndex = resStrings.indexOf("640x480");
-        if (defaultIndex != -1) {
-            resolutionSpinner.setSelection(defaultIndex);
-        }
+        resolutionAdapter.notifyDataSetChanged();
     }
 
     private void startStreaming() {
@@ -538,11 +554,11 @@ public class MainActivity extends AppCompatActivity {
             int camPos = cameraIds.indexOf(cameraId);
             if (camPos >= 0) {
                 selectedCameraIndex = camPos;
-                cameraSpinner.setSelection(camPos);
+                cameraSpinner.setSelection(camPos, false);
                 updateResolutionSpinner();
                 ArrayAdapter<String> resolutionAdapter = (ArrayAdapter<String>) resolutionSpinner.getAdapter();
                 int resPos = resolutionAdapter.getPosition(resolution);
-                if (resPos >= 0) resolutionSpinner.setSelection(resPos);
+                resolutionSpinner.setSelection(resPos);
             }
         } catch (JSONException e) {
             e.printStackTrace();
@@ -613,6 +629,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        LocalBroadcastManager.getInstance(this).unregisterReceiver(batteryReceiver);
+        stopService(new Intent(this, BatteryMonitorService.class));
         bandwidthFpsHandler.removeCallbacks(bandwidthFpsUpdater);
         networkHandler.removeCallbacks(networkUpdater);
         if (isStreaming) stopStreaming();

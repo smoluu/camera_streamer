@@ -488,11 +488,9 @@ public class CameraStreamService extends Service {
         String date;
         float batteryPct;
         boolean isCharging;
-
         private DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
         private IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
         private Intent batteryStatus = registerReceiver(null, ifilter); // Service has context
-
 
         private void updateDebugInfo() {
 

@@ -14,14 +14,6 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- Stream URL -->
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/url_text"
-            style="@style/Widget.CameraStreamer.TextView"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:text="Stream URL:" />
 
         <!-- Camera Label -->
         <com.google.android.material.textview.MaterialTextView
@@ -194,5 +186,22 @@
                 android:layout_height="wrap_content"
                 android:text="Stop Streaming" />
         </LinearLayout>
+
+        <!-- Battery Status Label -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/battery_status_text"
+            style="@style/Widget.CameraStreamer.TextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Battery Stats:" />
+
+        <!-- Battery Status Graph -->
+        <com.example.camera_streamer.BatteryStatusGraphView
+            android:id="@+id/battery_status_graph"
+            android:layout_width="match_parent"
+            android:layout_height="120dp"
+            android:layout_marginBottom="8dp"
+            android:background="@color/light_gray" />
     </LinearLayout>
 </ScrollView>
